@@ -410,3 +410,228 @@ function updateCalib(now) {
   }
 }
 
+// ---------- scenes: draw ----------
+const now = () => (ac ? ac.currentTime : performance.now() / 1000);
+function bounceLift(hitAt, h) {
+  const dur = Math.min(beat * 0.95, 0.55), p = (now() - hitAt) / dur;
+  return p < 0 || p > 1 ? 0 : h * 4 * p * (1 - p);
+}
+function drawActor(a, alpha = 1, look = null) {
+  const r = OBJ[a.obj].r, lift = bounceLift(a.hitAt, a.h);
+  const squash = now() - a.hitAt < 0.07 ? 1.28 : 1 - lift * 0.08;
+  g.fillStyle = `rgba(0,0,0,${0.22 * alpha})`;
+  g.beginPath(); g.ellipse(a.x, GROUND + 4, r * (1 - lift * 0.45), 7, 0, 0, 7); g.fill();
+  ball(a.obj, a.x, GROUND - r * (1 / squash) - lift * LIFT, squash, alpha, look);
+}
+
+function drawGround(colour, seed) { card(-20, GROUND, W + 40, H - GROUND + 30, shade(colour, -0.28), seed, 0, 0.6); }
+
+const callX = b => 205 + b * 68, rebX = b => 505 + b * 68;
+function drawTrack(n) {
+  const P = phrases.find(p => n >= p.start && n < p.start + p.bar * 2) || phrases[0];
+  const gold = P && P.gold;
+  card(170, 22, 620, 78, gold ? '#ffe9a6' : '#eef0ec', 11, -0.005);
+  if (gold) { g.lineWidth = 4; g.strokeStyle = '#d19a00'; g.strokeRect(176, 27, 608, 68); }
+  text('call', 330, 38, 16, '#5b5b5b'); text('your rebound', 630, 38, 16, '#5b5b5b');
+  g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(484, 32, 3, 60);
+  for (let b = 0; b < 4; b += 0.5) {
+    const hgt = b % 1 ? 6 : 14;
+    g.fillRect(callX(b) - 1, 72 - hgt / 2, 2, hgt); g.fillRect(rebX(b) - 1, 72 - hgt / 2, 2, hgt);
+  }
+  if (!P) return;
+  const laneY = lane => (L.mode === 'twokey' ? (lane ? 62 : 82) : 72);
+  const laneC = lane => (L.mode === 'twokey' ? (lane ? '#9aa4a8' : '#e2762f') : OBJ[L.objs[0]].colour === '#fbfaf4' ? '#e8642c' : OBJ[L.objs[0]].colour);
+  for (const c of P.calls) if (c.seen) { g.fillStyle = laneC(c.lane); g.beginPath(); g.arc(callX(c.b), laneY(c.lane), 9, 0, 7); g.fill(); }
+  const callDone = n >= P.start + P.bar;
+  P.rebounds.forEach((r, i) => {
+    const shown = L.mode === 'mirror' ? callDone : P.calls[i] && P.calls[i].seen;
+    if (!shown && !r.result) return;
+    const x = rebX(r.b), y = laneY(r.lane);
+    if (r.result === 'miss') {
+      g.strokeStyle = '#d62828'; g.lineWidth = 4;
+      g.beginPath(); g.moveTo(x - 8, y - 8); g.lineTo(x + 8, y + 8); g.moveTo(x + 8, y - 8); g.lineTo(x - 8, y + 8); g.stroke();
+    } else if (r.result) {
+      g.fillStyle = r.result === 'perfect' ? '#f2b705' : '#8ecae6'; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill();
+    } else {
+      g.strokeStyle = laneC(r.lane); g.lineWidth = 3; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke();
+    }
+  });
+  const f = (n - P.start) / P.bar;
+  if (f >= 0 && f < 2) {
+    const x = f < 1 ? callX(f * 4) : rebX((f - 1) * 4);
+    g.fillStyle = '#2b2b2b'; g.fillRect(x - 1.5, 44, 3, 50);
+  }
+  if (gold) text('COMEBACK PHRASE: answer it cleanly to refill your meter', 480, 120, 19, '#ffd23f');
+}
+
+function drawMeter() {
+  card(230, 538, 500, 26, '#eef0ec', 23, 0.004, 0.6);
+  const c = meter < 0.3 ? '#d62828' : meter < 0.6 ? '#f2b705' : '#2a9d5c';
+  g.fillStyle = c; g.fillRect(236, 543, 488 * meter, 16);
+  text('bounce-back meter', 480, 525, 17, '#fbf7ee');
+}
+
+function drawPlay() {
+  const n = now(), dark = L.mode === 'dark';
+  const cur = phrases.find(p => n >= p.start && n < p.start + p.bar * 2);
+  const callTurn = !cur || n < cur.start + cur.bar;
+  // The caller watches you answer; you watch the caller, and look at the floor after a miss.
+  const callerLook = callTurn ? [0, 0] : [1, 0];
+  const playerLook = a => (n - (a.missAt || -9) < 0.6 ? [0, 1] : callTurn ? [-1, 0] : [0, -0.4]);
+  g.save();
+  if (shake > 0.2) g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  g.drawImage(paper(L.paper), 0, 0);
+  if (!dark) {
+    card(70, 150, 130, 70, shade(L.paper, 0.18), 3, -0.06, 0.5);
+    card(835, 330, 100, 56, shade(L.paper, 0.15), 5, 0.05, 0.5);
+  }
+  drawGround(L.paper, 9);
+  if (dark) {
+    for (const a of callers) { const k = clamp(1 - (n - a.hitAt) * 2.2, 0, 1); if (k > 0) drawActor(a, k, callerLook); }
+    for (const a of players) drawActor(a, clamp(1 - (n - a.hitAt) * 1.4, 0.14, 1), playerLook(a));
+  } else {
+    callers.forEach(a => drawActor(a, 1, callerLook)); players.forEach(a => drawActor(a, 1, playerLook(a)));
+    drawTrack(n);
+  }
+  const P = phrases.find(p => n >= p.start && n < p.start + p.bar * 2);
+  if (n < countInAt + bar) {
+    const k = Math.floor((n - countInAt) / beat) + 1;
+    text(k >= 1 ? String(k) : 'ready', W / 2, 250, 80);
+  } else if (P) {
+    const callTurn = n < P.start + P.bar;
+    const cx = callers.reduce((s, a) => s + a.x, 0) / callers.length, px = players.reduce((s, a) => s + a.x, 0) / players.length;
+    text(callTurn ? 'listen…' : 'listen', cx, GROUND + 45, callTurn ? 30 : 22, callTurn ? '#fbf7ee' : 'rgba(255,255,255,0.45)');
+    text('your turn!', px, GROUND + 45, callTurn ? 22 : 30, callTurn ? 'rgba(255,255,255,0.45)' : '#fbf7ee');
+  }
+  if (phraseNo <= 2 && !levelDone) text(L.hint, W / 2, 150, 24, '#fbf7ee');
+  if (cur && isPractice(cur)) text('practice: misses don\u2019t count yet', W / 2, 182, 19, 'rgba(255,255,255,0.8)');
+  if (L.mode === 'twokey') {
+    ['F', 'J'].forEach((key, i) => {
+      const a = players[i], x = a.x + (i ? 1 : -1) * (OBJ[a.obj].r + 26);
+      card(x - 15, GROUND - 34, 30, 30, '#eef0ec', 50 + i, 0, 0.5); text(key, x, GROUND - 18, 20, '#264653', 'center', 'bold');
+    });
+  }
+  if (dark) {
+    text(`song layers: ${layers} / 4`, W / 2, 60, 22, '#c7d2fe');
+    if (phrases.some(p => p.gold && n >= p.start && n < p.start + p.bar * 2)) text('COMEBACK PHRASE: answer it cleanly', 480, 100, 22, '#ffd23f');
+  }
+  drawMeter();
+  text(`${score}`, 30, 40, 30, '#fbf7ee', 'left', 'bold');
+  if (combo >= 2) text(`${combo} in a row`, 30, 74, 20, '#ffd23f', 'left');
+  text(L.name, W - 30, 40, 24, '#fbf7ee', 'right');
+  const total = L.mode === 'endless' ? '' : ` / ${L.phrases.length}`;
+  text(`${Math.min(phraseNo, L.phrases ? L.phrases.length : phraseNo)}${total}`, W - 30, 70, 18, 'rgba(255,255,255,0.75)', 'right');
+  g.restore();
+  // Colour drains as the meter empties: the world itself "loses its bounce".
+  const drain = clamp((0.7 - meter) / 0.7, 0, 1) * 0.95;
+  if (drain > 0.01) {
+    g.save(); g.globalCompositeOperation = 'saturation'; g.fillStyle = `rgba(128,128,128,${drain})`; g.fillRect(0, 0, W, H); g.restore();
+  }
+}
+
+function drawTitle() {
+  g.drawImage(paper('#2f8f8a'), 0, 0);
+  drawGround('#2f8f8a', 9);
+  card(170, 90, 620, 150, '#ee4266', 41, -0.02);
+  text('Call & Rebound', W / 2, 150, 76, '#fbf7ee', 'center', 'bold');
+  text('a rhythm game about bouncing back', W / 2, 212, 24, '#ffe3e8');
+  const t = performance.now() / 1000, per = 1.2, ph = (t % (per * 2)) / per;
+  const hop = p => (p >= 0 && p <= 1 ? 4 * p * (1 - p) : 0);
+  ball('ping', 150, GROUND - 24 - hop(ph) * 160, 1, 1, [1, 0]);
+  ball('ping', 810, GROUND - 24 - hop(ph - 1) * 160, 1, 1, [-1, 0]);
+  text('click or press SPACE to start', W / 2, 330, 32, '#fbf7ee');
+  text('SPACE = bounce it back    R = restart    M = mute', W / 2, 375, 21, 'rgba(255,255,255,0.85)');
+  text('headphones help', W / 2, 408, 18, 'rgba(255,255,255,0.65)');
+}
+
+function cardRect(i) { return { x: i % 2 ? 505 : 75, y: 112 + Math.floor(i / 2) * 120, w: 380, h: 100 }; }
+const CAL_RECT = { x: 300, y: 492, w: 360, h: 56 };
+function drawMenu() {
+  g.drawImage(paper('#264653'), 0, 0);
+  text('Call & Rebound', W / 2, 58, 46, '#fbf7ee', 'center', 'bold');
+  const all = [...LEVELS, ENDLESS];
+  all.forEach((lv, i) => {
+    const r = cardRect(i), sel = i === menuIndex;
+    card(r.x, r.y - (sel ? 6 : 0), r.w, r.h, lv.paper, 100 + i, (i % 3 - 1) * 0.012, sel ? 1.8 : 0.8);
+    if (sel) { g.lineWidth = 4; g.strokeStyle = '#ffd23f'; g.strokeRect(r.x + 4, r.y - 2, r.w - 8, r.h - 8); }
+    const y = r.y - (sel ? 6 : 0);
+    text(i < LEVELS.length ? `${i + 1}  ${lv.name}` : lv.name, r.x + 22, y + 34, 30, '#fbf7ee', 'left', 'bold');
+    text(lv.twist, r.x + 22, y + 72, 18, 'rgba(255,255,255,0.88)', 'left');
+    if (i < LEVELS.length) for (let s = 0; s < 3; s++) star(r.x + r.w - 82 + s * 26, y + 34, 11, (save.stars[i] || 0) > s);
+    else text(`best: ${save.endlessBest}`, r.x + r.w - 24, y + 34, 20, '#fbf7ee', 'right');
+  });
+  card(CAL_RECT.x, CAL_RECT.y, CAL_RECT.w, CAL_RECT.h, '#eef0ec', 77, 0.01, 0.7);
+  text(`C: calibrate timing (${offset >= 0 ? '+' : ''}${Math.round(offset * 1000)} ms)`, W / 2, CAL_RECT.y + 28, 22, '#264653');
+  text('arrows to choose  ·  ENTER or click to play  ·  M mutes', W / 2, 578, 17, 'rgba(255,255,255,0.75)');
+}
+
+function drawCalib() {
+  g.drawImage(paper('#6d597a'), 0, 0);
+  text('Timing check', W / 2, 60, 44, '#fbf7ee', 'center', 'bold');
+  const n = now(), k = Math.floor((n - calib.t0) / CAL_BEAT);
+  const into = (n - calib.t0) / CAL_BEAT - k;
+  const live = k >= 0 && k < CAL_N;
+  text(!live && !calib.done ? 'get ready…' : k < 4 && live ? 'listen to the clicks…' : calib.done ? '' : 'tap SPACE with every click',
+    W / 2, 130, 28, '#fbf7ee');
+  if (live) { const r = 40 + (1 - clamp(into * 3, 0, 1)) * 30; g.fillStyle = k % 4 === 0 ? '#ffd23f' : '#fbf7ee'; g.beginPath(); g.arc(W / 2, 250, r, 0, 7); g.fill(); }
+  card(180, 360, 600, 60, '#eef0ec', 61, 0, 0.6);
+  g.fillStyle = '#6d597a'; g.fillRect(479, 368, 2, 44);
+  text('early', 215, 390, 16, '#6d597a'); text('late', 745, 390, 16, '#6d597a');
+  for (const dt of calib.taps) { g.fillStyle = '#ee4266'; g.beginPath(); g.arc(480 + clamp(dt / 0.25, -1, 1) * 280, 390, 7, 0, 7); g.fill(); }
+  if (calib.done) {
+    if (calib.value === null) text('Not enough taps. R to try again, ESC to go back.', W / 2, 470, 24);
+    else {
+      text(`Your timing offset: ${calib.value >= 0 ? '+' : ''}${Math.round(calib.value * 1000)} ms`, W / 2, 460, 30, '#ffd23f');
+      text('ENTER to save  ·  R to try again  ·  ESC to go back', W / 2, 510, 20);
+    }
+  }
+}
+
+function drawResult() {
+  g.drawImage(paper(L.paper), 0, 0);
+  drawGround(L.paper, 9);
+  card(230, 70, 500, 330, '#eef0ec', 88, -0.01);
+  g.fillStyle = '#264653';
+  text(`${L.name} cleared!`, W / 2, 115, 40, '#264653', 'center', 'bold');
+  for (let s = 0; s < 3; s++) star(W / 2 - 60 + s * 60, 180, 24, result.stars > s);
+  text(`accuracy ${Math.round(result.acc * 100)}%`, W / 2, 240, 26, '#264653');
+  text(`perfect ${stats.perfect}   good ${stats.good}   miss ${stats.miss}`, W / 2, 278, 21, '#264653');
+  text(`best run ${maxCombo}   ·   bounced back ${comebacks}×   ·   score ${score}`, W / 2, 314, 21, '#264653');
+  const last = levelIndex >= LEVELS.length - 1;
+  text(last ? 'You finished all five. ENTER for the menu' : 'ENTER: next level', W / 2, 362, 22, '#ee4266');
+  text('R: play again  ·  ESC: menu', W / 2, 440, 22);
+  if (result.finale) text('the whole song is back. Listen.', W / 2, 490, 24, '#ffd23f');
+}
+
+function drawFail() {
+  g.drawImage(paper(L.paper), 0, 0);
+  drawGround(L.paper, 9);
+  players.forEach(a => ball(a.obj, a.x, GROUND - OBJ[a.obj].r * 0.75, 1.35, 1, [0, 1]));
+  g.save(); g.globalCompositeOperation = 'saturation'; g.fillStyle = 'rgba(128,128,128,0.9)'; g.fillRect(0, 0, W, H); g.restore();
+  text('The ball stopped bouncing.', W / 2, 170, 48, '#fbf7ee', 'center', 'bold');
+  if (L.mode === 'endless') text(`You kept it going for ${result.survived} phrases${result.record ? ' (new best!)' : ` (best ${save.endlessBest})`}`, W / 2, 240, 26);
+  else text('Every miss drains the meter. Nail the gold comeback phrases to fill it back up.', W / 2, 240, 21);
+  text('R or ENTER: bounce back  ·  ESC: menu', W / 2, 320, 28, '#ffd23f');
+}
+
+function drawEffects(dt) {
+  for (const p of particles) {
+    p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt;
+    g.save(); g.translate(p.x, p.y); g.rotate(p.rot); g.fillStyle = p.c; g.globalAlpha = clamp(p.life, 0, 1);
+    g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); g.restore();
+  }
+  particles = particles.filter(p => p.life > 0 && p.y < H + 40);
+  for (const f of floaters) {
+    f.t += dt;
+    g.save(); g.globalAlpha = clamp(1 - f.t / 0.8, 0, 1); text(f.s, f.x, f.y - f.t * 25, f.size, f.c, 'center', 'bold'); g.restore();
+  }
+  floaters = floaters.filter(f => f.t < 0.8);
+  const bt = performance.now() / 1000 - bannerAt;
+  if (bt < 1.4) {
+    g.save(); g.globalAlpha = clamp(1.4 - bt, 0, 1);
+    const s = 1 + Math.max(0, 0.3 - bt) * 1.5;
+    g.translate(W / 2, 300); g.scale(s, s); text(bannerText, 0, 0, 64, '#ffd23f', 'center', 'bold'); g.restore();
+  }
+  shake *= Math.pow(0.0001, dt);
+}
+
