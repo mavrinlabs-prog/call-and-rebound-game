@@ -1,5 +1,5 @@
 'use strict';
-// Call & Rebound: full AI-built mock (practice build; NOT a Harvest submission, see README).
+// Call & Rebound: a call-and-response rhythm game.
 // All gameplay timing runs on the Web Audio clock; frame time is used only for particles.
 
 const cvs = document.getElementById('game');
@@ -288,7 +288,7 @@ function buildNext() {
   nextPhraseAt = at + bar * 2;
 }
 
-const isPractice = P => levelIndex === 0 && P.no < 2;
+const isWarmup = P => levelIndex === 0 && P.no < 2;
 function lanePlayer(lane) { return players[L.mode === 'twokey' ? lane : 0]; }
 // Judgement pop-ups sit beside the ball so they never cover the ball or the hint line.
 function sideX(pl, lane) { return L.mode === 'twokey' ? pl.x + (lane ? 95 : -95) : pl.x + 120; }
@@ -321,7 +321,7 @@ function press(lane) {
   // Pressing during the call is harmless; extra presses in your turn cost a little, so mashing can't win.
   const P = phrases.find(p => nowA >= p.start + p.bar - GOOD && nowA < p.start + p.bar * 2);
   if (!P) return;
-  stats.extra++; P.misses++; combo = 0; if (!isPractice(P)) meter = clamp(meter - 0.04, 0, 1);
+  stats.extra++; P.misses++; combo = 0; if (!isWarmup(P)) meter = clamp(meter - 0.04, 0, 1);
   pl.hitAt = nowA; pl.h = 0.15; thud(nowA, 0.3);
   floater(other ? 'wrong ball!' : 'extra', sideX(pl, lane), GROUND - 265, '#ffb3a7', 26);
 }
@@ -331,7 +331,7 @@ function finalize(P) {
     meter = clamp(meter + 0.3 + 0.45 * (1 - meter), 0, 1);
     comebacks++; banner('BOUNCED BACK!'); confetti(W / 2, 330, 70, true); fanfare(ac.currentTime);
   }
-  comebackPending = P.misses > 0 && !isPractice(P);
+  comebackPending = P.misses > 0 && !isWarmup(P);
   const next = phrases.find(p => p.start > P.start);
   if (next) next.gold = comebackPending;
   if (L.mode === 'dark' && P.misses === 0) layers = Math.min(4, layers + 1);
@@ -366,7 +366,7 @@ function updatePlay(now) {
     for (const r of P.rebounds) {
       if (r.judged || now - offset <= r.t + GOOD) continue;
       r.judged = true; r.result = 'miss'; stats.miss++; P.misses++; combo = 0;
-      if (!isPractice(P)) meter = clamp(meter - 0.15, 0, 1);
+      if (!isWarmup(P)) meter = clamp(meter - 0.15, 0, 1);
       shake = 10;
       const pl = lanePlayer(r.lane); pl.hitAt = now; pl.h = 0.08; pl.missAt = now; thud(now);
       floater('miss', sideX(pl, r.lane), GROUND - 265, '#ffb3a7', 32);
@@ -504,7 +504,7 @@ function drawPlay() {
     text('your turn!', px, GROUND + 45, callTurn ? 22 : 30, callTurn ? 'rgba(255,255,255,0.45)' : '#fbf7ee');
   }
   if (phraseNo <= 2 && !levelDone) text(L.hint, W / 2, 150, 24, '#fbf7ee');
-  if (cur && isPractice(cur)) text('practice: misses don\u2019t count yet', W / 2, 182, 19, 'rgba(255,255,255,0.8)');
+  if (cur && isWarmup(cur)) text('warm-up: misses don\u2019t count yet', W / 2, 182, 19, 'rgba(255,255,255,0.8)');
   if (L.mode === 'twokey') {
     ['F', 'J'].forEach((key, i) => {
       const a = players[i], x = a.x + (i ? 1 : -1) * (OBJ[a.obj].r + 26);
