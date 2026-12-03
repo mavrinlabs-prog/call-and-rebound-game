@@ -635,3 +635,100 @@ function drawEffects(dt) {
   shake *= Math.pow(0.0001, dt);
 }
 
+// ---------- loop ----------
+let lastFrame = performance.now();
+function frame(ts) {
+  const dt = Math.min(0.05, (ts - lastFrame) / 1000); lastFrame = ts;
+  if (ac && !paused) {
+    const n = ac.currentTime;
+    if (scene === 'play') updatePlay(n);
+    if (scene === 'calib') updateCalib(n);
+    updateMusic(n);
+  }
+  if (scene === 'title') drawTitle();
+  else if (scene === 'menu') drawMenu();
+  else if (scene === 'calib') drawCalib();
+  else if (scene === 'play') drawPlay();
+  else if (scene === 'result') drawResult();
+  else if (scene === 'fail') drawFail();
+  drawEffects(dt);
+  if (paused) {
+    g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, W, H);
+    text('Paused', W / 2, 260, 60, '#fbf7ee', 'center', 'bold');
+    text('click or press SPACE to keep bouncing  ·  ESC for the menu', W / 2, 330, 24);
+  }
+  if (muted) text('muted (M)', W - 20, H - 18, 16, 'rgba(255,255,255,0.7)', 'right');
+  requestAnimationFrame(frame);
+}
+
+// ---------- input ----------
+function begin() {
+  if (!ac) initAudio();
+  ac.resume();
+  // First-time players go straight into Level 1; returning players get the menu.
+  const played = Object.keys(save.stars).length > 0 || save.endlessBest > 0;
+  if (played) scene = 'menu'; else choose(0);
+}
+function pause() { if (scene === 'play' && !paused && ac) { paused = true; ac.suspend(); } }
+function unpause() { paused = false; ac.resume(); }
+function choose(i) { menuIndex = i; startLevel(i); }
+function afterResult() { if (levelIndex < LEVELS.length - 1) startLevel(levelIndex + 1); else toMenu(); }
+
+const LEFT_KEYS = ['KeyF', 'KeyD', 'ArrowLeft'], RIGHT_KEYS = ['KeyJ', 'KeyK', 'ArrowRight'];
+window.addEventListener('keydown', e => {
+  const k = e.code;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
+  if (e.repeat) return;
+  if (k === 'KeyM' && ac) { muted = !muted; master.gain.value = muted ? 0 : 1; return; }
+  if (scene === 'title') { if (k === 'Space' || k === 'Enter') begin(); return; }
+  if (scene === 'menu') {
+    const was = menuIndex;
+    if (k === 'ArrowRight') menuIndex = Math.min(5, menuIndex + 1);
+    if (k === 'ArrowLeft') menuIndex = Math.max(0, menuIndex - 1);
+    if (k === 'ArrowDown') menuIndex = Math.min(5, menuIndex + 2);
+    if (k === 'ArrowUp') menuIndex = Math.max(0, menuIndex - 2);
+    if (menuIndex !== was) blip(660 + menuIndex * 60);
+    if (k === 'Enter' || k === 'Space') choose(menuIndex);
+    if (k === 'KeyC') startCalib();
+    return;
+  }
+  if (scene === 'calib') {
+    if (k === 'Escape') toMenu();
+    else if (k === 'KeyR') startCalib();
+    else if (k === 'Enter' && calib.done && calib.value !== null) { offset = calib.value; save.offset = offset; persist(); toMenu(); }
+    else if (k === 'Space' || LEFT_KEYS.includes(k) || RIGHT_KEYS.includes(k)) calibTap();
+    return;
+  }
+  if (scene === 'play') {
+    if (k === 'Escape') { if (paused) ac.resume(); toMenu(); return; }
+    if (paused) { if (k === 'Space' || k === 'Enter') unpause(); return; }
+    if (k === 'KeyR') { startLevel(levelIndex); return; }
+    if (L.mode === 'twokey') { if (LEFT_KEYS.includes(k)) press(0); else if (RIGHT_KEYS.includes(k)) press(1); }
+    else if (k === 'Space' || LEFT_KEYS.includes(k) || RIGHT_KEYS.includes(k)) press(0);
+    return;
+  }
+  if (scene === 'result') { if (k === 'Enter') afterResult(); if (k === 'KeyR') startLevel(levelIndex); if (k === 'Escape') toMenu(); return; }
+  if (scene === 'fail') { if (k === 'KeyR' || k === 'Enter') startLevel(levelIndex); if (k === 'Escape') toMenu(); }
+});
+
+function toCanvas(e) { const r = cvs.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; }
+const inside = (x, y, r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+cvs.addEventListener('pointerdown', e => {
+  cvs.focus();
+  const [x, y] = toCanvas(e);
+  if (scene === 'title') return begin();
+  if (scene === 'menu') {
+    for (let i = 0; i < 6; i++) if (inside(x, y, cardRect(i))) return choose(i);
+    if (inside(x, y, CAL_RECT)) startCalib();
+    return;
+  }
+  if (scene === 'calib') return calibTap();
+  if (scene === 'play') { if (paused) return unpause(); return press(L.mode === 'twokey' && x > W / 2 ? 1 : 0); }
+  if (scene === 'result') return afterResult();
+  if (scene === 'fail') return startLevel(levelIndex);
+});
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+window.addEventListener('blur', pause);
+
+requestAnimationFrame(frame);
