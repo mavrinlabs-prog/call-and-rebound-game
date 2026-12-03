@@ -387,3 +387,26 @@ function updateMusic(now) {
   }
 }
 
+// ---------- calibration ----------
+const CAL_BEAT = 0.6, CAL_N = 16;
+function startCalib() {
+  calib = { t0: ac.currentTime + 0.6, taps: [], done: false, value: null };
+  for (let k = 0; k < CAL_N; k++) tick(calib.t0 + k * CAL_BEAT, k % 4 === 0);
+  scene = 'calib';
+}
+function calibTap() {
+  if (calib.done) return;
+  const t = ac.currentTime, k = Math.round((t - calib.t0) / CAL_BEAT);
+  const dt = t - (calib.t0 + k * CAL_BEAT);
+  if (k >= 4 && k < CAL_N && Math.abs(dt) < 0.25) calib.taps.push(dt);
+}
+function updateCalib(now) {
+  if (!calib.done && now > calib.t0 + CAL_N * CAL_BEAT + 0.2) {
+    calib.done = true;
+    if (calib.taps.length >= 4) {
+      const s = calib.taps.slice().sort((a, b) => a - b);
+      calib.value = s[Math.floor(s.length / 2)];
+    }
+  }
+}
+
