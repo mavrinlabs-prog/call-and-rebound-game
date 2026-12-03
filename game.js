@@ -242,3 +242,148 @@ function confetti(x, y, n, big = false) {
 function floater(s, x, y, c, size) { floaters.push({ s, x, y, c, size, t: 0 }); }
 function banner(s) { bannerText = s; bannerAt = performance.now() / 1000; }
 
+// ---------- levels ----------
+function setTempo(bpm) { bpmNow = bpm; beat = 60 / bpm; bar = beat * 4; }
+
+function startLevel(i) {
+  levelIndex = i; L = i < LEVELS.length ? LEVELS[i] : ENDLESS;
+  setTempo(L.bpm);
+  meter = 0.7; score = combo = maxCombo = comebacks = 0;
+  stats = { perfect: 0, good: 0, miss: 0, extra: 0 };
+  comebackPending = false; levelDone = false; paused = false;
+  particles = []; floaters = []; shake = 0; bannerAt = -9; phrases = []; phraseNo = 0;
+  layers = L.mode === 'dark' ? 1 : 3;
+  const xs = L.objs.length === 2 ? [[215, 345], [615, 745]] : [[290], [670]];
+  callers = L.objs.map((o, k) => ({ obj: o, x: xs[0][k], hitAt: -9, h: 0 }));
+  players = L.objs.map((o, k) => ({ obj: o, x: xs[1][k], hitAt: -9, h: 0 }));
+  newMusicBus();
+  countInAt = ac.currentTime + 0.3;
+  for (let k = 0; k < 4; k++) tick(countInAt + k * beat, k === 0);
+  musicOn = true; musicNext = countInAt; musicBeat = 0;
+  nextPhraseAt = countInAt + bar;
+  scene = 'play';
+}
+
+function buildNext() {
+  let pattern;
+  if (L.mode === 'endless') {
+    if (phraseNo > 0 && phraseNo % 4 === 0) setTempo(Math.min(150, bpmNow + 6));
+    pattern = POOL[(Math.random() * Math.min(POOL.length, 3 + phraseNo)) | 0];
+  } else {
+    if (phraseNo >= L.phrases.length) { levelDone = true; return; }
+    pattern = L.phrases[phraseNo];
+  }
+  const at = nextPhraseAt;
+  let resp = pattern.map(p => ({ b: p.b, lane: p.lane }));
+  if (L.mode === 'mirror') {
+    const lo = Math.min(...resp.map(r => r.b)), hi = Math.max(...resp.map(r => r.b));
+    resp = resp.map(r => ({ b: lo + hi - r.b, lane: r.lane }));
+  }
+  phrases.push({
+    start: at, bar, beat, gold: comebackPending, misses: 0, no: phraseNo,
+    calls: pattern.map(p => ({ t: at + p.b * beat, b: p.b, lane: p.lane, sched: false, seen: false })),
+    rebounds: resp.map(r => ({ t: at + bar + r.b * beat, b: r.b, lane: r.lane, judged: false, result: null })),
+  });
+  phraseNo++;
+  nextPhraseAt = at + bar * 2;
+}
+
+const isPractice = P => levelIndex === 0 && P.no < 2;
+function lanePlayer(lane) { return players[L.mode === 'twokey' ? lane : 0]; }
+// Judgement pop-ups sit beside the ball so they never cover the ball or the hint line.
+function sideX(pl, lane) { return L.mode === 'twokey' ? pl.x + (lane ? 95 : -95) : pl.x + 120; }
+
+function press(lane) {
+  if (scene !== 'play' || paused) return;
+  const nowA = ac.currentTime, t = nowA - offset;
+  let best = null, other = null;
+  for (const P of phrases) for (const r of P.rebounds) {
+    if (r.judged) continue;
+    const d = Math.abs(r.t - t);
+    if (d > GOOD) continue;
+    if (L.mode === 'twokey' && r.lane !== lane) { if (!other || d < Math.abs(other.t - t)) other = r; continue; }
+    if (!best || d < Math.abs(best.t - t)) best = r;
+  }
+  const pl = lanePlayer(lane);
+  if (best) {
+    const perfect = Math.abs(best.t - t) <= PERFECT;
+    best.judged = true; best.result = perfect ? 'perfect' : 'good'; stats[best.result]++;
+    combo++; maxCombo = Math.max(maxCombo, combo);
+    score += (perfect ? 100 : 50) * (1 + Math.floor(combo / 8));
+    meter = clamp(meter + (perfect ? 0.05 : 0.025), 0, 1);
+    pl.hitAt = nowA; pl.h = perfect ? 1 : 0.6;
+    // Perfect hits ring slightly higher than good ones, and no two hits sound exactly alike.
+    playObj(pl.obj, nowA, 0.55, (perfect ? 1.0 : 0.94) + Math.random() * 0.06);
+    floater(perfect ? 'PERFECT' : 'good', sideX(pl, lane), GROUND - 265, perfect ? '#ffd23f' : '#fbf7ee', perfect ? 40 : 30);
+    if (perfect) confetti(pl.x, GROUND - 40, 16);
+    return;
+  }
+  // Pressing during the call is harmless; extra presses in your turn cost a little, so mashing can't win.
+  const P = phrases.find(p => nowA >= p.start + p.bar - GOOD && nowA < p.start + p.bar * 2);
+  if (!P) return;
+  stats.extra++; P.misses++; combo = 0; if (!isPractice(P)) meter = clamp(meter - 0.04, 0, 1);
+  pl.hitAt = nowA; pl.h = 0.15; thud(nowA, 0.3);
+  floater(other ? 'wrong ball!' : 'extra', sideX(pl, lane), GROUND - 265, '#ffb3a7', 26);
+}
+
+function finalize(P) {
+  if (P.gold && P.misses === 0) {
+    meter = clamp(meter + 0.3 + 0.45 * (1 - meter), 0, 1);
+    comebacks++; banner('BOUNCED BACK!'); confetti(W / 2, 330, 70, true); fanfare(ac.currentTime);
+  }
+  comebackPending = P.misses > 0 && !isPractice(P);
+  const next = phrases.find(p => p.start > P.start);
+  if (next) next.gold = comebackPending;
+  if (L.mode === 'dark' && P.misses === 0) layers = Math.min(4, layers + 1);
+}
+
+function finishLevel() {
+  const total = stats.perfect + stats.good + stats.miss;
+  const acc = total ? clamp((stats.perfect + 0.6 * stats.good - 0.3 * stats.extra) / total, 0, 1) : 0;
+  const stars = acc >= 0.93 ? 3 : acc >= 0.8 ? 2 : acc >= 0.6 ? 1 : 0;
+  save.stars[levelIndex] = Math.max(save.stars[levelIndex] || 0, stars); persist();
+  result = { acc, stars, finale: L.mode === 'dark' };
+  scene = 'result';
+  if (result.finale) { layers = 4; banner('THE SONG IS BACK'); } else { musicOn = false; newMusicBus(); }
+  confetti(W / 2, 200, 90, true); fanfare(ac.currentTime + 0.05);
+}
+
+function fail() {
+  scene = 'fail'; musicOn = false; newMusicBus(); thud(ac.currentTime, 0.8);
+  result = { survived: Math.max(0, phraseNo - 2) };
+  if (L.mode === 'endless' && result.survived > save.endlessBest) { save.endlessBest = result.survived; persist(); result.record = true; }
+}
+
+function toMenu() { scene = 'menu'; musicOn = false; paused = false; if (ac) newMusicBus(); }
+
+function updatePlay(now) {
+  if (!levelDone && now >= nextPhraseAt - 0.25) buildNext();
+  for (const P of phrases) {
+    for (const c of P.calls) {
+      if (!c.sched && c.t - now < LOOKAHEAD) { c.sched = true; playObj(L.objs[c.lane], c.t, -0.55); }
+      if (!c.seen && now >= c.t) { c.seen = true; const cb = callers[c.lane]; cb.hitAt = c.t; cb.h = 0.85; }
+    }
+    for (const r of P.rebounds) {
+      if (r.judged || now - offset <= r.t + GOOD) continue;
+      r.judged = true; r.result = 'miss'; stats.miss++; P.misses++; combo = 0;
+      if (!isPractice(P)) meter = clamp(meter - 0.15, 0, 1);
+      shake = 10;
+      const pl = lanePlayer(r.lane); pl.hitAt = now; pl.h = 0.08; pl.missAt = now; thud(now);
+      floater('miss', sideX(pl, r.lane), GROUND - 265, '#ffb3a7', 32);
+    }
+  }
+  for (const P of phrases.slice()) {
+    if (now >= P.start + P.bar * 2 && P.rebounds.every(r => r.judged)) { finalize(P); phrases.splice(phrases.indexOf(P), 1); }
+  }
+  if (meter <= 0) return fail();
+  if (levelDone && phrases.length === 0) finishLevel();
+}
+
+function updateMusic(now) {
+  while (musicOn && musicNext < now + LOOKAHEAD) { musicBeatAt(musicNext, musicBeat++); musicNext += beat; }
+  if (musicBus && musicOn) {
+    const target = scene === 'play' ? (L.mode === 'dark' ? 0.6 : 0.32) * (0.3 + 0.7 * meter) : 0.5;
+    musicBus.gain.setTargetAtTime(target, now, 0.08);
+  }
+}
+
