@@ -1,6 +1,6 @@
 # Call & Rebound
 
-A call-and-response rhythm game: the caller bounces a short rhythm and you bounce it back on the same beats. Built with Claude (AI), including its sounds and art, which are made in code.
+A call-and-response rhythm game: the caller bounces a short rhythm and you bounce it back on the same beats. 
 
 ## Play it
 
